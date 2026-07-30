@@ -8,7 +8,6 @@
     <title>Weather App</title>
     <link rel="shortcut icon" href="img/bg.jpg" type="image/x-icon">
     <link rel="stylesheet" href="style.css">
-    <!-- font awesome icon cdn -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css"
         integrity="sha512-iBBXm8fW90+nuLcSKlbmrPcLa0OT92xO1BIsZ+ywDWZCvqsWgccV3gFoRBv0z+8dLJgyAHIhR35VZc2oM/gI1w=="
         crossorigin="anonymous" referrerpolicy="no-referrer" />
@@ -17,7 +16,7 @@
 <body>
 
     <!-- Dark Mode Toggle -->
-    <button class="theme-toggle" id="theme-toggle" title="Toggle Dark Mode">
+    <button class="theme-toggle" id="theme-toggle" title="Toggle Dark Mode (Ctrl+D)">
         <i class="fas fa-moon" id="theme-icon"></i>
     </button>
 
@@ -25,8 +24,11 @@
     <div class="live-clock" id="live-clock"></div>
 
     <div class="app-main" id="parent">
+
+        <!-- Header -->
         <div class="header">
             <h4><i class="fas fa-cloud-sun"></i> Weather App</h4>
+            <p class="header-hint">Press <kbd>Ctrl+K</kbd> to search</p>
         </div>
 
         <!-- Search Box -->
@@ -43,20 +45,34 @@
             <div class="recent-tags" id="recent-tags"></div>
         </div>
 
+        <!-- Favorites -->
+        <div class="favorites-section" id="favorites-section" style="display:none;">
+            <div class="recent-label"><i class="fas fa-heart"></i> Favorite Cities</div>
+            <div class="recent-tags" id="favorite-tags"></div>
+        </div>
+
         <!-- Geolocation Button -->
         <button class="location-btn" id="location-btn">
             <i class="fas fa-map-marker-alt"></i> Use My Location
         </button>
 
-        <!-- Unit Toggle -->
-        <div class="unit-toggle">
-            <span class="unit-label active" id="celsius-label">°C</span>
-            <label class="switch">
-                <input type="checkbox" id="unit-toggle-input">
-                <span class="slider round"></span>
-            </label>
-            <span class="unit-label" id="fahrenheit-label">°F</span>
+        <!-- Unit Toggle + Refresh -->
+        <div class="controls-row">
+            <div class="unit-toggle">
+                <span class="unit-label active" id="celsius-label">°C</span>
+                <label class="switch">
+                    <input type="checkbox" id="unit-toggle-input">
+                    <span class="slider round"></span>
+                </label>
+                <span class="unit-label" id="fahrenheit-label">°F</span>
+            </div>
+            <button class="refresh-btn" id="refresh-btn" title="Refresh weather">
+                <i class="fas fa-sync-alt"></i> Refresh
+            </button>
         </div>
+
+        <!-- Weather Alert Banner -->
+        <div class="alert-banner" id="alert-banner" style="display:none;"></div>
 
         <!-- Loading Spinner -->
         <div class="spinner-container" id="spinner" style="display:none;">
@@ -67,6 +83,12 @@
         <!-- Current Weather Body -->
         <div class="weather-body" id="weather-body"></div>
 
+        <!-- Hourly Forecast -->
+        <div class="hourly-container" id="hourly-container" style="display:none;">
+            <h3 class="section-title"><i class="fas fa-clock"></i> Next 8 Hours</h3>
+            <div class="hourly-cards" id="hourly-cards"></div>
+        </div>
+
         <!-- AQI Panel -->
         <div class="aqi-container" id="aqi-container" style="display:none;">
             <div class="aqi-title"><i class="fas fa-lungs"></i> Air Quality Index</div>
@@ -75,15 +97,17 @@
 
         <!-- 5-Day Forecast -->
         <div class="forecast-container" id="forecast-container" style="display:none;">
-            <h3 class="forecast-title"><i class="fas fa-calendar-alt"></i> 5-Day Forecast</h3>
+            <h3 class="section-title"><i class="fas fa-calendar-alt"></i> 5-Day Forecast</h3>
             <div class="forecast-cards" id="forecast-cards"></div>
         </div>
+
     </div>
 
+    <!-- Print-only weather card (hidden on screen) -->
+    <div class="print-card" id="print-card"></div>
+
     <script src="script.js"></script>
-    <!-- sweetalert cdn -->
     <script src="https://unpkg.com/sweetalert/dist/sweetalert.min.js"></script>
 
 </body>
-
 </html>
