@@ -7,9 +7,13 @@ const weatherApi = {
 };
 
 // ── State ─────────────────────────────────────────────────────────
-let isFahrenheit   = false;
+let isFahrenheit    = false;
 let lastWeatherData = null;
-let searchHistory  = JSON.parse(localStorage.getItem('weatherHistory') || '[]');
+let lastLat         = null;
+let lastLon         = null;
+let autoRefreshTimer = null;
+let searchHistory   = JSON.parse(localStorage.getItem('weatherHistory') || '[]');
+let favorites       = JSON.parse(localStorage.getItem('weatherFavorites') || '[]');
 
 // ── DOM References ────────────────────────────────────────────────
 const searchInputBox  = document.getElementById('input-box');
@@ -19,6 +23,7 @@ const unitToggleInput = document.getElementById('unit-toggle-input');
 const themeToggle     = document.getElementById('theme-toggle');
 const themeIcon       = document.getElementById('theme-icon');
 const spinner         = document.getElementById('spinner');
+const refreshBtn      = document.getElementById('refresh-btn');
 
 // ── Live Clock ────────────────────────────────────────────────────
 function startClock() {
@@ -69,12 +74,33 @@ unitToggleInput.addEventListener('change', () => {
 });
 
 themeToggle.addEventListener('click', () => {
-    const html  = document.documentElement;
+    const html   = document.documentElement;
     const isDark = html.getAttribute('data-theme') === 'dark';
-    const next  = isDark ? 'light' : 'dark';
+    const next   = isDark ? 'light' : 'dark';
     html.setAttribute('data-theme', next);
     themeIcon.className = isDark ? 'fas fa-moon' : 'fas fa-sun';
     localStorage.setItem('weatherTheme', next);
+});
+
+// Refresh button
+refreshBtn.addEventListener('click', () => {
+    if (lastWeatherData) {
+        getWeatherByCoords(lastLat, lastLon);
+    }
+});
+
+// Keyboard shortcut Ctrl+K / Cmd+K → focus search
+document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+        e.preventDefault();
+        searchInputBox.focus();
+        searchInputBox.select();
+    }
+    // Ctrl+D → dark mode toggle
+    if ((e.ctrlKey || e.metaKey) && e.key === 'd') {
+        e.preventDefault();
+        themeToggle.click();
+    }
 });
 
 // ── Core Search ───────────────────────────────────────────────────
@@ -86,9 +112,11 @@ function triggerSearch() {
 
 function showSpinner() {
     spinner.style.display = 'block';
-    document.getElementById('weather-body').style.display      = 'none';
-    document.getElementById('forecast-container').style.display = 'none';
-    document.getElementById('aqi-container').style.display      = 'none';
+    document.getElementById('weather-body').style.display       = 'none';
+    document.getElementById('forecast-container').style.display  = 'none';
+    document.getElementById('aqi-container').style.display       = 'none';
+    document.getElementById('hourly-container').style.display    = 'none';
+    document.getElementById('alert-banner').style.display        = 'none';
 }
 
 function hideSpinner() {
@@ -104,9 +132,12 @@ function getWeatherReport(city) {
             hideSpinner();
             showWeatherReport(data);
             if (data.cod === 200) {
+                lastLat = data.coord.lat;
+                lastLon = data.coord.lon;
                 saveSearch(data.name);
                 getForecast(data.coord.lat, data.coord.lon);
                 getAQI(data.coord.lat, data.coord.lon);
+                startAutoRefresh();
             }
         })
         .catch(() => { hideSpinner(); swal("Network Error", "Unable to fetch data. Check your connection.", "error"); });
@@ -120,12 +151,23 @@ function getWeatherByCoords(lat, lon) {
             hideSpinner();
             showWeatherReport(data);
             if (data.cod === 200) {
+                lastLat = lat;
+                lastLon = lon;
                 saveSearch(data.name);
                 getForecast(lat, lon);
                 getAQI(lat, lon);
+                startAutoRefresh();
             }
         })
         .catch(() => { hideSpinner(); swal("Network Error", "Unable to fetch data. Check your connection.", "error"); });
+}
+
+// ── Auto Refresh every 10 minutes ────────────────────────────────
+function startAutoRefresh() {
+    if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+    autoRefreshTimer = setInterval(() => {
+        if (lastLat && lastLon) getWeatherByCoords(lastLat, lastLon);
+    }, 10 * 60 * 1000);
 }
 
 // ── Recent Search History ─────────────────────────────────────────
@@ -148,12 +190,58 @@ function renderHistory() {
 
 renderHistory(); // restore on page load
 
-// ── Fetch Forecast ────────────────────────────────────────────────
+// ── Favorites ─────────────────────────────────────────────────────
+function toggleFavorite(city) {
+    const idx = favorites.findIndex(c => c.toLowerCase() === city.toLowerCase());
+    if (idx > -1) {
+        favorites.splice(idx, 1);
+    } else {
+        if (favorites.length >= 5) {
+            swal("Limit Reached", "You can save up to 5 favorite cities. Remove one first.", "warning");
+            return;
+        }
+        favorites.push(city);
+    }
+    localStorage.setItem('weatherFavorites', JSON.stringify(favorites));
+    renderFavorites();
+    updateFavBtn(city);
+}
+
+function isFavorite(city) {
+    return favorites.some(c => c.toLowerCase() === city.toLowerCase());
+}
+
+function updateFavBtn(city) {
+    const btn = document.getElementById('fav-btn');
+    if (!btn) return;
+    const fav = isFavorite(city);
+    btn.innerHTML = fav ? '<i class="fas fa-heart"></i> Saved' : '<i class="far fa-heart"></i> Save City';
+    btn.style.background = fav ? '#e91e63' : '';
+}
+
+function renderFavorites() {
+    const section = document.getElementById('favorites-section');
+    const tags    = document.getElementById('favorite-tags');
+    if (!favorites.length) { section.style.display = 'none'; return; }
+    section.style.display = 'block';
+    tags.innerHTML = favorites.map(city =>
+        `<button class="history-tag fav-tag" onclick="getWeatherReport('${city}')">
+            <i class="fas fa-heart"></i> ${city}
+         </button>`
+    ).join('');
+}
+
+renderFavorites();
+
+// ── Fetch Forecast + Hourly ───────────────────────────────────────
 
 function getForecast(lat, lon) {
     fetch(`${weatherApi.forecastUrl}?lat=${lat}&lon=${lon}&appid=${weatherApi.key}&units=metric`)
         .then(r => r.json())
-        .then(showForecast)
+        .then(data => {
+            showForecast(data);
+            showHourly(data);
+        })
         .catch(() => console.error("Forecast fetch failed"));
 }
 
@@ -190,14 +278,36 @@ function showWeatherReport(weather) {
     const todayDate    = new Date();
     const visibilityKm = weather.visibility ? (weather.visibility / 1000).toFixed(1) : 'N/A';
     const windDir      = getWindDirection(weather.wind.deg);
+    const sunrise      = formatUnixTime(weather.sys.sunrise, weather.timezone);
+    const sunset       = formatUnixTime(weather.sys.sunset,  weather.timezone);
+    const humidity     = weather.main.humidity;
 
-    // Sunrise / Sunset
-    const sunrise = formatUnixTime(weather.sys.sunrise, weather.timezone);
-    const sunset  = formatUnixTime(weather.sys.sunset,  weather.timezone);
+    // Dew Point formula: T - ((100 - RH) / 5)
+    const dewPointC    = (tempC - ((100 - humidity) / 5)).toFixed(1);
+    const dewDisplay   = isFahrenheit ? `${toF(parseFloat(dewPointC))}°F` : `${dewPointC}°C`;
 
-    const humidity = weather.main.humidity;
+    // Heat Index (only meaningful if temp > 27°C)
+    const heatIdx      = calcHeatIndex(tempC, humidity);
+    const heatDisplay  = heatIdx !== null
+        ? (isFahrenheit ? `${toF(heatIdx)}${unit}` : `${heatIdx}${unit}`)
+        : null;
 
-    const weatherBody = document.getElementById('weather-body');
+    // Feels-like emoji
+    const feelEmoji    = getFeelEmoji(tempC);
+
+    // UV Index estimate from clouds
+    const uvInfo       = getUVEstimate(weather.clouds.all, weather.weather[0].main);
+
+    // Weather Alert
+    showWeatherAlert(tempC, weather.weather[0].main, weather.wind.speed);
+
+    // Favorite state
+    const favLabel     = isFavorite(weather.name)
+        ? '<i class="fas fa-heart"></i> Saved'
+        : '<i class="far fa-heart"></i> Save City';
+    const favStyle     = isFavorite(weather.name) ? 'background:#e91e63;' : '';
+
+    const weatherBody  = document.getElementById('weather-body');
     weatherBody.innerHTML = `
         <div class="location-deatils">
             <div class="city"><i class="fas fa-map-marker-alt"></i> ${weather.name}, ${weather.sys.country}</div>
@@ -205,7 +315,7 @@ function showWeatherReport(weather) {
         </div>
 
         <div class="weather-status">
-            <div class="temp">${displayTemp}${unit}</div>
+            <div class="temp">${displayTemp}${unit} <span class="feel-emoji">${feelEmoji}</span></div>
             <div class="weather">${weather.weather[0].main} <i class="${getIconClass(weather.weather[0].main)}"></i></div>
             <div class="weather-desc">${weather.weather[0].description}</div>
             <div class="min-max">${displayMin}${unit} (min) &nbsp;/&nbsp; ${displayMax}${unit} (max)</div>
@@ -216,20 +326,22 @@ function showWeatherReport(weather) {
 
         <div class="day-details">
             <div class="basic">
-                <span><i class="fas fa-thermometer-half"></i> Feels like ${displayFeel}${unit}</span>
-                <span><i class="fas fa-compress-arrows-alt"></i> Pressure ${weather.main.pressure} mb</span>
-                <span><i class="fas fa-wind"></i> Wind ${weather.wind.speed} km/h ${windDir}</span>
-                <span><i class="fas fa-compass"></i> Direction ${windDir}</span>
-                <span><i class="fas fa-eye"></i> Visibility ${visibilityKm} km</span>
-                <span><i class="fas fa-cloud"></i> Cloud Cover ${weather.clouds.all}%</span>
-                <span><i class="fas fa-sun"></i> Sunrise ${sunrise}</span>
-                <span><i class="fas fa-moon"></i> Sunset ${sunset}</span>
+                <span title="Apparent temperature"><i class="fas fa-thermometer-half"></i> Feels like ${displayFeel}${unit}</span>
+                <span title="Atmospheric pressure"><i class="fas fa-compress-arrows-alt"></i> Pressure ${weather.main.pressure} mb</span>
+                <span title="Wind speed and direction"><i class="fas fa-wind"></i> Wind ${weather.wind.speed} km/h ${windDir}</span>
+                <span title="Dew point temperature"><i class="fas fa-tint"></i> Dew Point ${dewDisplay}</span>
+                <span title="Visibility distance"><i class="fas fa-eye"></i> Visibility ${visibilityKm} km</span>
+                <span title="Cloud coverage"><i class="fas fa-cloud"></i> Cloud Cover ${weather.clouds.all}%</span>
+                <span title="Local sunrise time"><i class="fas fa-sun"></i> Sunrise ${sunrise}</span>
+                <span title="Local sunset time"><i class="fas fa-moon"></i> Sunset ${sunset}</span>
+                ${heatDisplay ? `<span title="Heat index feels hotter due to humidity"><i class="fas fa-fire"></i> Heat Index ${heatDisplay}</span>` : ''}
+                <span title="UV radiation level estimate"><i class="fas fa-radiation-alt"></i> UV: ${uvInfo.label} ${uvInfo.emoji}</span>
             </div>
 
             <!-- Humidity Bar -->
             <div class="humidity-section">
                 <div class="humidity-label">
-                    <i class="fas fa-tint"></i> Humidity
+                    <span><i class="fas fa-tint"></i> Humidity</span>
                     <span class="humidity-value">${humidity}%</span>
                 </div>
                 <div class="humidity-bar-bg">
@@ -242,12 +354,26 @@ function showWeatherReport(weather) {
                 <div class="travel">✈️ <b>Travel Guide:</b> ${suggestion.travel}</div>
             </div>
 
-            <!-- Share Button -->
-            <button class="share-btn" onclick="shareWeather()">
-                <i class="fas fa-share-alt"></i> Share Weather
-            </button>
+            <!-- Action Buttons -->
+            <div class="action-buttons">
+                <button class="share-btn" onclick="shareWeather()">
+                    <i class="fas fa-share-alt"></i> Share
+                </button>
+                <button class="fav-btn" id="fav-btn" onclick="toggleFavorite('${weather.name}')" style="${favStyle}">
+                    ${favLabel}
+                </button>
+                <button class="map-btn" onclick="openWeatherMap(${weather.coord.lat}, ${weather.coord.lon})">
+                    <i class="fas fa-map"></i> Map
+                </button>
+                <button class="print-btn" onclick="printWeather()">
+                    <i class="fas fa-print"></i> Print
+                </button>
+            </div>
         </div>
     `;
+
+    // Build print card
+    buildPrintCard(weather, displayTemp, unit, humidity, sunrise, sunset, windDir, visibilityKm);
 
     weatherBody.style.display = 'block';
     changeBg(weather.weather[0].main);
@@ -320,6 +446,131 @@ function showForecast(data) {
     }).join('');
 
     forecastContainer.style.display = 'block';
+}
+
+// ── Display: Hourly Forecast (next 8 slots = 24h) ─────────────────
+function showHourly(data) {
+    const container = document.getElementById('hourly-container');
+    const cards     = document.getElementById('hourly-cards');
+    const next8     = data.list.slice(0, 8);
+
+    cards.innerHTML = next8.map(item => {
+        const date     = new Date(item.dt * 1000);
+        const h        = addZero(date.getHours());
+        const m        = addZero(date.getMinutes());
+        const tempC    = Math.round(item.main.temp);
+        const dispTemp = isFahrenheit ? `${toF(tempC)}°F` : `${tempC}°C`;
+        const icon     = getIconClass(item.weather[0].main);
+        return `
+            <div class="hourly-card">
+                <div class="hourly-time">${h}:${m}</div>
+                <i class="${icon} hourly-icon"></i>
+                <div class="hourly-temp">${dispTemp}</div>
+                <div class="hourly-desc">${item.weather[0].main}</div>
+            </div>
+        `;
+    }).join('');
+
+    container.style.display = 'block';
+}
+
+// ── Weather Alert Banner ──────────────────────────────────────────
+function showWeatherAlert(tempC, condition, windSpeed) {
+    const banner  = document.getElementById('alert-banner');
+    let alertMsg  = '';
+    let alertType = '';
+
+    const w = condition.toLowerCase();
+    if (tempC >= 40) {
+        alertMsg  = '🔥 Extreme Heat Warning! Stay hydrated and avoid direct sun.';
+        alertType = 'danger';
+    } else if (tempC >= 35) {
+        alertMsg  = '☀️ Heat Advisory: High temperatures. Carry water.';
+        alertType = 'warning';
+    } else if (tempC <= 0) {
+        alertMsg  = '🧊 Freezing Alert! Risk of frost. Dress warmly.';
+        alertType = 'info';
+    } else if (w.includes('thunderstorm')) {
+        alertMsg  = '⛈️ Thunderstorm Warning! Stay indoors.';
+        alertType = 'danger';
+    } else if (w.includes('snow')) {
+        alertMsg  = '❄️ Snowfall Alert! Roads may be slippery.';
+        alertType = 'info';
+    } else if (windSpeed >= 50) {
+        alertMsg  = '💨 High Wind Warning! Secure loose objects.';
+        alertType = 'warning';
+    }
+
+    if (alertMsg) {
+        banner.textContent   = alertMsg;
+        banner.className     = `alert-banner alert-${alertType}`;
+        banner.style.display = 'block';
+    } else {
+        banner.style.display = 'none';
+    }
+}
+
+// ── Print Weather ─────────────────────────────────────────────────
+function buildPrintCard(w, temp, unit, humidity, sunrise, sunset, windDir, vis) {
+    const card = document.getElementById('print-card');
+    card.innerHTML = `
+        <div class="print-header">
+            <h2>🌤 Weather Report — ${w.name}, ${w.sys.country}</h2>
+            <p>${dateManage(new Date())}</p>
+        </div>
+        <div class="print-body">
+            <p><b>Temperature:</b> ${temp}${unit}</p>
+            <p><b>Condition:</b> ${w.weather[0].description}</p>
+            <p><b>Feels Like:</b> ${Math.round(w.main.feels_like)}°C</p>
+            <p><b>Humidity:</b> ${humidity}%</p>
+            <p><b>Wind:</b> ${w.wind.speed} km/h ${windDir}</p>
+            <p><b>Visibility:</b> ${vis} km</p>
+            <p><b>Pressure:</b> ${w.main.pressure} mb</p>
+            <p><b>Sunrise:</b> ${sunrise} &nbsp; <b>Sunset:</b> ${sunset}</p>
+            <p><b>Cloud Cover:</b> ${w.clouds.all}%</p>
+        </div>
+        <div class="print-footer">Generated by Weather App</div>
+    `;
+}
+
+function printWeather() {
+    window.print();
+}
+
+// ── Open Weather Map ──────────────────────────────────────────────
+function openWeatherMap(lat, lon) {
+    window.open(`https://openweathermap.org/weathermap?basemap=map&cities=true&layer=temperature&lat=${lat}&lon=${lon}&zoom=8`, '_blank');
+}
+
+// ── Heat Index Calculator ─────────────────────────────────────────
+function calcHeatIndex(t, rh) {
+    if (t < 27) return null;
+    // Rothfusz regression
+    const hi = -8.78469475556 + 1.61139411 * t + 2.33854883889 * rh
+        - 0.14611605 * t * rh - 0.012308094 * t * t
+        - 0.016424828 * rh * rh + 0.002211732 * t * t * rh
+        + 0.00072546 * t * rh * rh - 0.000003582 * t * t * rh * rh;
+    return Math.round(hi);
+}
+
+// ── UV Estimate from cloud cover ──────────────────────────────────
+function getUVEstimate(clouds, condition) {
+    const w = condition.toLowerCase();
+    if (w.includes('thunderstorm') || w.includes('rain')) return { label: 'Low',      emoji: '🟢' };
+    if (clouds > 80)                                       return { label: 'Low',      emoji: '🟢' };
+    if (clouds > 50)                                       return { label: 'Moderate', emoji: '🟡' };
+    if (clouds > 20)                                       return { label: 'High',     emoji: '🟠' };
+    return                                                        { label: 'Very High', emoji: '🔴' };
+}
+
+// ── Feels-like Emoji ──────────────────────────────────────────────
+function getFeelEmoji(temp) {
+    if (temp >= 40) return '🥵';
+    if (temp >= 30) return '😓';
+    if (temp >= 20) return '😊';
+    if (temp >= 10) return '🙂';
+    if (temp >= 0)  return '🥶';
+    return '🧊';
 }
 
 // ── Share Weather ─────────────────────────────────────────────────
